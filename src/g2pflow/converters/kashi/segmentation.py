@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from .._kana import KanaSegment
+from .._unidic import DEFAULT_UNIDIC_VERSION, create_tagger
 
 _COUNTER_HEADS = frozenset(
     "年月日時分秒人個本枚台番曲目匹通件点度階杯冊倍段歳才回歩")
@@ -46,40 +46,17 @@ def merge_numeral_counters(segments: list[KanaSegment],
     return merged
 
 
-def _tagger_args(dicdir: Path) -> str:
-    rc = dicdir / "mecabrc"
-    rc_path = rc if rc.is_file() else Path(os.devnull)
-    return f'-r "{rc_path.as_posix()}" -d "{dicdir.as_posix()}"'
-
-
 class UnidicSegmenter:
     """UniDic (MeCab) word boundaries via fugashi."""
 
     name = "unidic"
 
-    def __init__(self, unidic_dir: str | Path | None = None):
-        import fugashi
-
-        if unidic_dir:
-            dicdir = Path(unidic_dir)
-            if not dicdir.exists():
-                raise FileNotFoundError(
-                    f"UniDic dictionary does not exist: {dicdir}")
-            self.tagger = fugashi.Tagger(_tagger_args(dicdir))
-        else:
-            import unidic
-
-            dicdir = Path(unidic.DICDIR)
-            required = (dicdir / "sys.dic", dicdir / "mecabrc")
-            if not all(path.is_file() for path in required):
-                from filelock import FileLock
-                from unidic.download import download_version
-
-                dicdir.parent.mkdir(parents=True, exist_ok=True)
-                with FileLock(str(dicdir.parent / "download.lock")):
-                    if not all(path.is_file() for path in required):
-                        download_version()
-            self.tagger = fugashi.Tagger(_tagger_args(dicdir))
+    def __init__(
+        self,
+        unidic_dir: str | Path | None = None,
+        unidic_version: str = DEFAULT_UNIDIC_VERSION,
+    ):
+        self.tagger = create_tagger(unidic_dir, unidic_version)
 
     def whole_word_readings(self, text: str, nbest: int = 8) -> list[str]:
         """UniDic prons for analyses that keep ``text`` as a single word."""

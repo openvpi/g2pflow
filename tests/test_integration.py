@@ -1,3 +1,4 @@
+import os
 import pickle
 
 import pytest
@@ -80,3 +81,22 @@ def test_real_onnx_and_pickle(external_resource):
     assert paths[0] == ["g", "ao", "r", "p", "ih", "ng", "l", "iy"]
     assert len(paths) == len({tuple(path) for path in paths}) == 4
     assert pickle.loads(pickle.dumps(pipeline)).convert("gorpingly", languages=["en"]) == words
+
+
+@pytest.mark.skipif(not os.environ.get("G2PFLOW_TEST_UNIDIC_CWJ_202512_DIR"),
+                    reason="Supply a CWJ 2025.12 analysis dictionary")
+def test_real_cwj_202512_compound_reading(external_resource, dictionary):
+    unidic = external_resource("G2PFLOW_TEST_UNIDIC_CWJ_202512_DIR")
+    mapping = dictionary(
+        "me\tm e\ni\ti\ncl\tcl\npa\tp a\nni\tn i\nchi\tch i\nha\th a\n"
+    )
+    config = G2PPipelineConfig.model_validate({"converters": [{
+        "id": "japanese-mecab", "kwargs": {
+            "dict_path": str(mapping), "unidic_dir": str(unidic),
+        },
+    }]})
+    words = build_pipeline_from_config(config).convert("目一杯に", languages=["ja"])
+    assert "".join(word.text for word in words) == "目一杯に"
+    assert [group.script for word in words for group in word.readings[0].paths[0]] == [
+        "me", "i", "cl", "pa", "i", "ni",
+    ]

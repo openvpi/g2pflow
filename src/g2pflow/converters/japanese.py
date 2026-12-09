@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..registry import converter
 from ._kana import KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments
+from ._unidic import DEFAULT_UNIDIC_VERSION, create_tagger
 from .base import (
     Converter, G2PConversionError, G2PGroup, G2PPath, G2PReading, G2PWord,
     compose_word,
@@ -239,8 +240,8 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
     MeCab supplies UniDic kana spellings and pronunciations. Source boundaries,
     romaji, dictionary alternatives and phoneme paths use the shared Japanese
     conversion flow.
-    The full PyPI ``unidic`` dictionary is loaded on first conversion and
-    downloaded automatically if it has not been installed yet.
+    The selected official UniDic CWJ dictionary is loaded on first conversion
+    and downloaded if it is not cached, unless a dictionary path is supplied.
     """
 
     def __init__(
@@ -250,12 +251,14 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
         nbest: int = 32,
         double_written_sokuon: bool = False,
         unidic_dir: str | None = None,
+        unidic_version: str = DEFAULT_UNIDIC_VERSION,
     ) -> None:
         if isinstance(nbest, bool) or not isinstance(nbest, int) or nbest < 1:
             raise ValueError("nbest must be a positive integer.")
         super().__init__(dict_path, double_written_sokuon=double_written_sokuon)
         self._nbest = nbest
         self._unidic_dir = unidic_dir
+        self._unidic_version = unidic_version
         self._tagger = None
 
     def __getstate__(self):
@@ -267,28 +270,7 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
     def _get_tagger(self):
         if self._tagger is not None:
             return self._tagger
-        import fugashi
-        import unidic
-        from unidic.download import download_version
-
-        if self._unidic_dir is None:
-            dicdir = Path(unidic.DICDIR)
-            required = (dicdir / "sys.dic", dicdir / "mecabrc")
-            if not all(path.is_file() for path in required):
-                from filelock import FileLock
-
-                # Serialize first-use downloads across spawned workers.
-                with FileLock(str(dicdir.parent / "download.lock")):
-                    if not all(path.is_file() for path in required):
-                        download_version()
-        else:
-            dicdir = Path(self._unidic_dir)
-        # Explicit paths avoid system MeCab dictionaries and support spaces
-        # in Windows environment paths.
-        dicdir = dicdir.resolve()
-        self._tagger = fugashi.Tagger(
-            f'-r "{(dicdir / "mecabrc").as_posix()}" -d "{dicdir.as_posix()}"'
-        )
+        self._tagger = create_tagger(self._unidic_dir, self._unidic_version)
         return self._tagger
 
     def _word_readings(self, text: str) -> list[KanaReading]:
@@ -343,6 +325,7 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         prefer_dml: bool = False,
         beam_size: int = 16,
         unidic_dir: str | None = None,
+        unidic_version: str = DEFAULT_UNIDIC_VERSION,
     ) -> None:
         self._beam_size = max(1, int(beam_size))
         super().__init__(dict_path, max_readings=self._beam_size, include_surface=True)
@@ -354,6 +337,7 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         self._lexicon_path = Path(lexicon_path) if lexicon_path else cache / "lexicon.txz"
         self._prefer_dml = prefer_dml
         self._unidic_dir = unidic_dir
+        self._unidic_version = unidic_version
         self._runtime = None
         self._segmenter = None
 
@@ -361,7 +345,7 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         if self._segmenter is None:
             from .kashi.segmentation import UnidicSegmenter
 
-            self._segmenter = UnidicSegmenter(self._unidic_dir)
+            self._segmenter = UnidicSegmenter(self._unidic_dir, self._unidic_version)
         return self._segmenter
 
     def _get_runtime(self):
