@@ -21,7 +21,7 @@ Install `g2pflow[all]` and set these environment variables:
 | `G2PFLOW_TEST_DICT_DIR` | `ds-zh-pinyin-lite.txt`, `jyutping_dict.txt`, `japanese_dict_full.txt`, `ds_cmudict-07b.txt` |
 | `G2PFLOW_TEST_LSTM_MODEL` | LstmG2p English `encoder.onnx`, `decoder.onnx`, `char.json`, `phonemes.json` |
 | `G2PFLOW_TEST_KASHI_MODEL` | kashi-g2p `model.onnx` and `lexicon.txz` |
-| `G2PFLOW_TEST_UNIDIC_DIR` | Full UniDic dictionary with `sys.dic` and `mecabrc` |
+| `G2PFLOW_TEST_UNIDIC_DIR` | Full UniDic dictionary with `sys.dic` and `dicrc` |
 
 ```shell
 pytest --run-integration -m integration

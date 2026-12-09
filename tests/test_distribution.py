@@ -29,6 +29,7 @@ def test_archive_contents(artifacts):
         files = archive.namelist()
         assert "g2pflow/py.typed" in files
         assert "g2pflow/pfml.py" in files
+        assert not any(name.endswith("/sys.dic") for name in files)
         assert not any(name.startswith(("tests/", "dictionaries/", "assets/")) for name in files)
         for language in ("mandarin", "cantonese"):
             for resource in ("word.txt", "phrases_dict.txt", "phrases_map.txt", "trans_word.txt", "user_dict.txt", "License.txt"):
@@ -41,7 +42,7 @@ def test_archive_contents(artifacts):
                         for line in metadata.splitlines() if line.startswith("Requires-Dist: ")]
         base_requirements = {re.split(r"[<>=!~\[ ]", requirement)[0]
                              for requirement in requirements if ";" not in requirement}
-        assert {"pydantic", "fugashi", "unidic", "filelock"} <= base_requirements
+        assert {"pydantic", "fugashi", "filelock"} <= base_requirements
         assert {"numpy", "onnxruntime"}.isdisjoint(base_requirements)
         for name in ("numpy", "onnxruntime"):
             assert any(requirement.startswith(f"{name};") and 'extra == "all"' in requirement
@@ -89,13 +90,13 @@ from pathlib import Path
 import g2pflow
 from g2pflow import G2PPipelineConfig, build_pipeline_from_config, register_plugin_paths
 assert Path(g2pflow.__file__).is_relative_to(Path(sys.prefix))
-for name in ('filelock', 'fugashi', 'unidic'):
+for name in ('filelock', 'fugashi'):
     assert importlib.util.find_spec(name) is not None, name
 for name in ('numpy', 'onnxruntime'):
     assert (importlib.util.find_spec(name) is not None) == (sys.argv[1] == 'all'), name
 for name in ('torch', 'lightning'):
     assert importlib.util.find_spec(name) is None, name
-for name in ('numpy', 'filelock', 'onnxruntime', 'fugashi', 'unidic'):
+for name in ('numpy', 'filelock', 'onnxruntime', 'fugashi'):
     assert name not in sys.modules, name
 dictionary = Path('phones.txt')
 dictionary.write_text('ni\\tn i\\nhao\\th ao\\n', encoding='utf-8')
@@ -134,12 +135,10 @@ plugins.mkdir()
 register_plugin_paths(plugins)
 config = G2PPipelineConfig.model_validate({'converters': [{'id': 'installed-plugin'}]})
 assert build_pipeline_from_config(config).convert('installed')[0].text == 'installed'
-for name in ('numpy', 'filelock', 'onnxruntime', 'fugashi', 'unidic'):
+for name in ('numpy', 'filelock', 'onnxruntime', 'fugashi'):
     assert name not in sys.modules, name
 import filelock
 import fugashi
-import unidic
-assert not (Path(unidic.DICDIR) / 'sys.dic').exists()
 if sys.argv[1] == 'all':
     import numpy
     import onnxruntime

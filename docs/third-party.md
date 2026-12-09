@@ -20,9 +20,9 @@ uses Apache-2.0. See `licenses/cpp-kana-LICENSE.txt`.
 
 ## External resources
 
-UniDic is obtained through its own package/downloader or provided by the caller;
-its data are not in this distribution. ONNX models, including
-[LstmG2p](https://github.com/wolfgitpr/LstmG2p) models, and the caller's phoneme
+UniDic is downloaded from the [official release archives](https://clrd.ninjal.ac.jp/unidic/back_number.html)
+or provided by the caller; its data are not in this distribution. ONNX models,
+including [LstmG2p](https://github.com/wolfgitpr/LstmG2p) models, and the caller's phoneme
 mapping dictionaries are also external and retain their own licenses.
 
 The [kashi-g2p](https://github.com/Xiantaidu/kashi-g2p) model weights use

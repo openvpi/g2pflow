@@ -41,8 +41,8 @@ YAML users can pass their loader's resulting dictionary to `model_validate()`.
 | `chinese-pinyin` | Mandarin text through pinyin | Script-to-phone `dict_path` |
 | `yue-jyutping` | Cantonese text through jyutping | Script-to-phone `dict_path` |
 | `japanese-kana` | Kana through romaji | Script-to-phone `dict_path` |
-| `japanese-mecab` | Japanese word segmentation and readings | Script-to-phone `dict_path`; optional `unidic_dir` |
-| `japanese-kashi` | Japanese readings through kashi-g2p | Script-to-phone `dict_path`; optional `model_path`, `lexicon_path`, `unidic_dir` |
+| `japanese-mecab` | Japanese word segmentation and readings | Script-to-phone `dict_path`; optional `unidic_dir`, `unidic_version` |
+| `japanese-kashi` | Japanese readings through kashi-g2p | Script-to-phone `dict_path`; optional `model_path`, `lexicon_path`, `unidic_dir`, `unidic_version` |
 | `lstm` | Dictionary lookup and ONNX OOV inference | `model_path`; optional `dict_path` |
 
 Preprocessors: `filter-punctuation`, `strip-whitespace`, `lowercase`,
@@ -134,20 +134,20 @@ raises `KeyError` instead of falling back to separate keys or guessed phonemes.
 ## Japanese MeCab and UniDic
 
 `japanese-mecab` accepts
-`dict_path`, `nbest=32`, `double_written_sokuon=False` and `unidic_dir=None`.
+`dict_path`, `nbest=32`, `double_written_sokuon=False`, `unidic_dir=None` and
+`unidic_version=None`.
 MeCab supplies word boundaries and UniDic readings; the shared Kana converter
 maps their pronunciations to dictionary paths. `nbest` controls how many UniDic
 analyses are considered for each word. Candidates must cover the whole word as
 one node. Empty, placeholder and duplicate readings are discarded.
 
-UniDic is loaded on first conversion. Set `unidic_dir` to use a full dictionary
-directory, or let the converter use `unidic.DICDIR` and download missing files.
-Automatic downloads require network access and a writable UniDic installation
-directory. To prepare the default dictionary for offline use:
-
-```shell
-python -m unidic download
-```
+UniDic is loaded on first conversion. Set `unidic_dir` to use a local full
+dictionary directory without downloading. Otherwise, set `unidic_version`
+to select a release or omit it to use the default. The full dictionary is
+downloaded if it is not cached. See the
+[version catalog](../src/g2pflow/converters/_unidic.py) for the default and
+available releases. Automatic downloads require network access and a writable
+cache directory; set `G2PFLOW_CACHE_DIR` to choose the cache root.
 
 Pure Kana without dictionary readings uses literal Kana conversion. Unreadable
 non-Kana words raise `G2PConversionError`.
@@ -155,10 +155,10 @@ non-Kana words raise `G2PConversionError`.
 ## kashi-g2p (Japanese)
 
 Install `g2pflow[all]` for neural inference. `japanese-kashi` accepts `dict_path`, `model_path=None`,
-`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`
-and `unidic_dir=None`. UniDic determines word boundaries; the model scores
-candidate readings within each word using sentence context. The shared Kana
-converter turns those readings into romaji keys and phoneme paths from
+`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`,
+`unidic_dir=None` and `unidic_version=None`. UniDic determines word boundaries;
+the model scores candidate readings within each word using sentence context.
+The shared Kana converter turns those readings into romaji keys and phoneme paths from
 `dict_path`. `beam_size` limits the final readings per word. Kana words prefer
 UniDic's contextual pronunciation and also retain their literal spelling;
 `beam_size=1` keeps the first supported reading.
