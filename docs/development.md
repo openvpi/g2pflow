@@ -21,16 +21,14 @@ Install `g2pflow[all]` and set these environment variables:
 | `G2PFLOW_TEST_DICT_DIR` | `ds-zh-pinyin-lite.txt`, `jyutping_dict.txt`, `japanese_dict_full.txt`, `ds_cmudict-07b.txt` |
 | `G2PFLOW_TEST_LSTM_MODEL` | LstmG2p English `encoder.onnx`, `decoder.onnx`, `char.json`, `phonemes.json` |
 | `G2PFLOW_TEST_KASHI_MODEL` | kashi-g2p `model.onnx` and `lexicon.txz` |
-| `G2PFLOW_TEST_UNIDIC_DIR` | Full UniDic dictionary with compiled dictionary files and `dicrc` |
-| `G2PFLOW_TEST_UNIDIC_CWJ_202512_DIR` (optional) | Official UniDic CWJ 2025.12 analysis dictionary |
+| `G2PFLOW_TEST_UNIDIC_DIR` | Full UniDic dictionary with `sys.dic` and `dicrc` |
 
 ```shell
 pytest --run-integration -m integration
 ```
 
-These explicitly requested tests fail if required resources are absent and never
-download them during the test. The CWJ 2025.12 compound-reading test runs only
-when its dictionary is supplied.
+These explicitly requested tests fail if resources are absent and never
+download them during the test.
 Regular tests do not depend on these files.
 
 ## Build and validate distributions

@@ -45,15 +45,17 @@ def backend(monkeypatch, tmp_path):
 
 def test_construction_does_not_initialize_or_download(kana_dict, backend, monkeypatch):
     monkeypatch.setenv("G2PFLOW_CACHE_DIR", str(backend.dicdir.parent / "cache"))
-    assert not (backend.dicdir.parent / "cache").exists()
+
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("Construction and empty conversion must not download resources")
+
+    monkeypatch.setattr("urllib.request.urlopen", unexpected_download)
     instance = JapaneseMecabConverter(str(kana_dict))
-    assert instance._tagger is None
     assert backend.events == []
     assert instance.find("word猫かなabc") == (4, 7)
     assert instance.find("romaji") is None
     assert instance.convert("") == []
     assert backend.events == []
-    assert not (backend.dicdir.parent / "cache").exists()
 
 
 def test_tagger_failure_propagates(kana_dict, backend, monkeypatch):
@@ -62,7 +64,7 @@ def test_tagger_failure_propagates(kana_dict, backend, monkeypatch):
 
     monkeypatch.setattr(backend.fugashi, "Tagger", broken)
     with pytest.raises(RuntimeError, match="invalid dictionary"):
-        JapaneseMecabConverter(str(kana_dict), unidic_dir=str(backend.dicdir))._get_tagger()
+        JapaneseMecabConverter(str(kana_dict), unidic_dir=str(backend.dicdir)).convert("猫")
 
 
 def test_transitive_missing_dependency_is_not_hidden(kana_dict, monkeypatch):

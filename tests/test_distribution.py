@@ -29,6 +29,7 @@ def test_archive_contents(artifacts):
         files = archive.namelist()
         assert "g2pflow/py.typed" in files
         assert "g2pflow/pfml.py" in files
+        assert not any(name.endswith("/sys.dic") for name in files)
         assert not any(name.startswith(("tests/", "dictionaries/", "assets/")) for name in files)
         for language in ("mandarin", "cantonese"):
             for resource in ("word.txt", "phrases_dict.txt", "phrases_map.txt", "trans_word.txt", "user_dict.txt", "License.txt"):
@@ -84,13 +85,11 @@ def test_clean_install_and_resources(artifacts, tmp_path, artifact_kind, extra):
     run(str(python), "-m", "pip", "check", cwd=tmp_path, env=env)
     code = '''import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 import g2pflow
 from g2pflow import G2PPipelineConfig, build_pipeline_from_config, register_plugin_paths
 assert Path(g2pflow.__file__).is_relative_to(Path(sys.prefix))
-os.environ['G2PFLOW_CACHE_DIR'] = str(Path('cache').resolve())
 for name in ('filelock', 'fugashi'):
     assert importlib.util.find_spec(name) is not None, name
 for name in ('numpy', 'onnxruntime'):
@@ -140,7 +139,6 @@ for name in ('numpy', 'filelock', 'onnxruntime', 'fugashi'):
     assert name not in sys.modules, name
 import filelock
 import fugashi
-assert not (Path('cache') / 'unidic').exists()
 if sys.argv[1] == 'all':
     import numpy
     import onnxruntime

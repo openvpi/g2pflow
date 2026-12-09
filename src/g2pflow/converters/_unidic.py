@@ -1,4 +1,4 @@
-"""Resolve and install official UniDic CWJ dictionaries for Japanese backends."""
+"""Resolve and load UniDic dictionaries."""
 
 import os
 import shutil
@@ -11,10 +11,10 @@ from ._resources import default_cache_dir, _download
 DEFAULT_UNIDIC_VERSION = "2025.12"
 _ARCHIVE_BASE = "https://clrd.ninjal.ac.jp/unidic_archive"
 _ARCHIVES = {
-    "2025.12": "2512/unidic-cwj-202512.zip",
-    "2023.02": "2302/unidic-cwj-202302.zip",
-    "3.1.1": "cwj/3.1.1/unidic-cwj-3.1.1.zip",
-    "3.1.0": "cwj/3.1.0/unidic-cwj-3.1.0.zip",
+    "2025.12": f"{_ARCHIVE_BASE}/2512/unidic-cwj-202512.zip",
+    "2023.02": f"{_ARCHIVE_BASE}/2302/unidic-cwj-202302.zip",
+    "3.1.1": f"{_ARCHIVE_BASE}/cwj/3.1.1/unidic-cwj-3.1.1.zip",
+    "3.1.0": f"{_ARCHIVE_BASE}/cwj/3.1.0/unidic-cwj-3.1.0.zip",
 }
 _REQUIRED_FILES = ("sys.dic", "unk.dic", "matrix.bin", "char.bin", "dicrc")
 
@@ -25,21 +25,22 @@ def _is_dictionary(path: Path) -> bool:
 
 def resolve_unidic(
     unidic_dir: str | Path | None = None,
-    unidic_version: str = DEFAULT_UNIDIC_VERSION,
+    unidic_version: str | None = None,
 ) -> Path:
-    """Return an explicit directory or install the selected CWJ analysis archive."""
+    """Return the local dictionary directory, downloading if necessary."""
     if unidic_dir is not None:
         path = Path(unidic_dir).resolve()
         if not path.is_dir():
             raise FileNotFoundError(f"UniDic dictionary does not exist: {path}")
         return path
 
-    if unidic_version not in _ARCHIVES:
+    version = DEFAULT_UNIDIC_VERSION if unidic_version is None else unidic_version
+    if version not in _ARCHIVES:
         raise ValueError(
-            f"Unsupported UniDic version {unidic_version!r}; "
+            f"Unsupported UniDic version {version!r}; "
             f"choose from {', '.join(_ARCHIVES)} or supply unidic_dir."
         )
-    target = (default_cache_dir() / "unidic" / unidic_version).resolve()
+    target = (default_cache_dir() / "unidic" / version).resolve()
     if _is_dictionary(target):
         return target
 
@@ -50,7 +51,7 @@ def resolve_unidic(
     with FileLock(str(target.parent / f"{target.name}.download.lock")):
         if _is_dictionary(target):
             return target
-        url = f"{_ARCHIVE_BASE}/{_ARCHIVES[unidic_version]}"
+        url = _ARCHIVES[version]
         print(f"[g2pflow] downloading {url} ...", flush=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as directory:
             stage = Path(directory)
@@ -73,7 +74,7 @@ def resolve_unidic(
 
 def create_tagger(
     unidic_dir: str | Path | None = None,
-    unidic_version: str = DEFAULT_UNIDIC_VERSION,
+    unidic_version: str | None = None,
 ):
     import fugashi
 

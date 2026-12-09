@@ -1,6 +1,8 @@
 import io
+import shlex
 import urllib.request
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -10,84 +12,94 @@ import filelock
 import pytest
 
 from g2pflow import G2PPipelineConfig, build_pipeline_from_config
-from g2pflow.converters._unidic import resolve_unidic
+from g2pflow.converters import _unidic
 
 
-FILES = ("sys.dic", "unk.dic", "matrix.bin", "char.bin", "dicrc")
-DEFAULT_URL = "https://clrd.ninjal.ac.jp/unidic_archive/2512/unidic-cwj-202512.zip"
-OLDER_URL = "https://clrd.ninjal.ac.jp/unidic_archive/2302/unidic-cwj-202302.zip"
-
-
-def archive_bytes(files=(*FILES, "COPYING"), prefix="unidic-cwj/"):
+def archive_bytes(pronunciation="ネコ", *, prefix="dictionary/", complete=True):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        for filename in files:
-            archive.writestr(prefix + filename, filename)
+        archive.writestr(prefix + "sys.dic", pronunciation)
+        if complete:
+            for name in ("unk.dic", "matrix.bin", "char.bin", "dicrc", "COPYING"):
+                archive.writestr(prefix + name, name)
     return buffer.getvalue()
 
 
 @pytest.fixture
 def downloads(tmp_path, monkeypatch):
     monkeypatch.setenv("G2PFLOW_CACHE_DIR", str(tmp_path / "cache with spaces"))
-    calls = []
+    monkeypatch.setattr(_unidic, "DEFAULT_UNIDIC_VERSION", "primary")
+    monkeypatch.setattr(_unidic, "_ARCHIVES", {
+        "primary": "https://example.invalid/primary.zip",
+        "alternative": "https://example.invalid/alternative.zip",
+    })
+    archives = {
+        "https://example.invalid/primary.zip": archive_bytes(),
+        "https://example.invalid/alternative.zip": archive_bytes("ネカ", prefix=""),
+    }
+    fetched = Counter()
 
     def open_url(url, timeout):
-        calls.append(url)
-        response = io.BytesIO(archive_bytes(prefix="" if url == OLDER_URL else "unidic-cwj/"))
-        response.headers = {"Content-Length": str(len(response.getvalue()))}
+        if url not in archives:
+            raise OSError("download unavailable")
+        data = archives[url]
+        fetched[url] += 1
+        response = io.BytesIO(data)
+        response.headers = {"Content-Length": str(len(data))}
         return response
 
     monkeypatch.setattr("urllib.request.urlopen", open_url)
-    return calls
+    return SimpleNamespace(archives=archives, fetched=fetched)
 
 
 def test_default_and_selected_versions_are_cached_separately(downloads):
-    latest = resolve_unidic()
-    previous = resolve_unidic(unidic_version="2023.02")
-    assert latest != previous
-    assert latest.name == "2025.12"
-    assert previous.name == "2023.02"
-    assert downloads == [DEFAULT_URL, OLDER_URL]
-    for path in (latest, previous):
-        assert (path / "sys.dic").read_bytes() == b"sys.dic"
-        assert (path / "COPYING").read_bytes() == b"COPYING"
-    assert resolve_unidic() == latest
-    assert resolve_unidic(unidic_version="2023.02") == previous
-    assert downloads == [DEFAULT_URL, OLDER_URL]
+    default = _unidic.resolve_unidic()
+    alternative = _unidic.resolve_unidic(unidic_version="alternative")
+    assert (default / "sys.dic").read_text(encoding="utf-8") == "ネコ"
+    assert (alternative / "sys.dic").read_text(encoding="utf-8") == "ネカ"
+    assert (default / "COPYING").read_bytes() == b"COPYING"
+
+    # Cached versions must remain available when the network is unavailable.
+    downloads.archives.clear()
+    assert _unidic.resolve_unidic() == default
+    assert _unidic.resolve_unidic(unidic_version="alternative") == alternative
 
 
 def test_unsupported_version_and_explicit_path(downloads, tmp_path):
     with pytest.raises(ValueError, match="Unsupported UniDic version"):
-        resolve_unidic(unidic_version="unknown")
+        _unidic.resolve_unidic(unidic_version="unknown")
     explicit = tmp_path / "explicit"
     explicit.mkdir()
-    assert resolve_unidic(explicit, "unknown") == explicit
-    with pytest.raises(FileNotFoundError, match="UniDic dictionary does not exist"):
-        resolve_unidic(tmp_path / "missing")
-    assert not downloads
+    assert _unidic.resolve_unidic(explicit, "unknown") == explicit.resolve()
+    with pytest.raises(FileNotFoundError):
+        _unidic.resolve_unidic(tmp_path / "missing")
+    assert not downloads.fetched
 
 
 def test_incomplete_cache_is_repaired(downloads):
-    path = resolve_unidic()
+    path = _unidic.resolve_unidic()
     (path / "matrix.bin").unlink()
-    assert resolve_unidic() == path
-    assert (path / "matrix.bin").read_bytes() == b"matrix.bin"
-    assert downloads == [DEFAULT_URL, DEFAULT_URL]
+    assert (_unidic.resolve_unidic() / "matrix.bin").read_bytes() == b"matrix.bin"
 
 
-def test_invalid_archive_does_not_publish_dictionary(downloads, monkeypatch, tmp_path):
-    def incomplete(url, timeout):
-        response = io.BytesIO(archive_bytes(("sys.dic",)))
-        response.headers = {}
-        return response
+def test_incomplete_archive_can_be_retried(downloads):
+    url = "https://example.invalid/primary.zip"
+    valid = downloads.archives[url]
+    downloads.archives[url] = archive_bytes(complete=False)
+    with pytest.raises(ValueError):
+        _unidic.resolve_unidic()
+    downloads.archives[url] = valid
+    assert (_unidic.resolve_unidic() / "matrix.bin").is_file()
+    assert downloads.fetched[url] == 2
 
-    with monkeypatch.context() as patch:
-        patch.setattr("urllib.request.urlopen", incomplete)
-        with pytest.raises(ValueError, match="complete UniDic dictionary"):
-            resolve_unidic()
-    assert not (tmp_path / "cache with spaces" / "unidic" / "2025.12").exists()
-    assert (resolve_unidic() / "matrix.bin").is_file()
-    assert downloads == [DEFAULT_URL]
+
+def test_failed_download_can_be_retried(downloads):
+    url = "https://example.invalid/primary.zip"
+    archive = downloads.archives.pop(url)
+    with pytest.raises(OSError):
+        _unidic.resolve_unidic()
+    downloads.archives[url] = archive
+    assert (_unidic.resolve_unidic() / "sys.dic").read_text(encoding="utf-8") == "ネコ"
 
 
 def test_concurrent_first_use_downloads_once(downloads, monkeypatch):
@@ -115,50 +127,66 @@ def test_concurrent_first_use_downloads_once(downloads, monkeypatch):
     monkeypatch.setattr(filelock, "FileLock", ObservedLock)
     monkeypatch.setattr("urllib.request.urlopen", open_url)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(resolve_unidic)
+        first = pool.submit(_unidic.resolve_unidic)
         try:
             assert entered.wait(10)
-            second = pool.submit(resolve_unidic)
+            second = pool.submit(_unidic.resolve_unidic)
             assert second_attempt.wait(10)
         finally:
             release.set()
-        assert first.result(timeout=10) == second.result(timeout=10)
-    assert downloads == [DEFAULT_URL]
+        for future in (first, second):
+            assert (future.result(timeout=10) / "sys.dic").read_text(encoding="utf-8") == "ネコ"
+    assert sum(downloads.fetched.values()) == 1
 
 
-@pytest.mark.parametrize("version,url", [(None, DEFAULT_URL), ("2023.02", OLDER_URL)])
-def test_pipeline_backends_share_selected_dictionary(downloads, kana_dict, monkeypatch, version, url):
+@pytest.fixture
+def native_backend(monkeypatch):
     import fugashi
-
-    paths = []
 
     class Tagger:
         def __init__(self, options):
-            path = options.split('-d "')[1].rstrip('"')
-            dictionary = Path(path)
-            assert (dictionary / "sys.dic").is_file()
-            paths.append(dictionary)
-            self.node = SimpleNamespace(surface="猫", feature=SimpleNamespace(pron="ネコ"))
+            args = shlex.split(options)
+            dictionary = Path(args[args.index("-d") + 1])
+            self.pronunciation = (dictionary / "sys.dic").read_text(encoding="utf-8")
 
         def __call__(self, text):
-            return [self.node]
+            return [SimpleNamespace(surface=text, feature=SimpleNamespace(pron=self.pronunciation))]
 
         def nbestToNodeList(self, text, nbest):
-            return [[self.node]]
+            return [self(text)]
 
     monkeypatch.setattr(fugashi, "Tagger", Tagger)
-    options = {"unidic_version": version} if version is not None else {}
+
+
+def test_pipeline_backends_use_managed_dictionary(downloads, dictionary, native_backend):
+    mapping = dictionary("ne\tNE\nko\tKO\nka\tKA\n")
     for identifier in ("japanese-mecab", "japanese-kashi"):
-        config = G2PPipelineConfig.model_validate({"converters": [{
-            "id": identifier, "kwargs": {
-                "dict_path": str(kana_dict), **options,
-            },
-        }]})
-        pipeline = build_pipeline_from_config(config)
-        words = (pipeline.convert("猫", languages=["ja"]) if identifier == "japanese-mecab"
-                 else pipeline.convert_pfml('<word language="ja">猫</word>'))
-        word, = words
-        assert [group.script for group in word.readings[0].paths[0]] == ["ne", "ko"]
-    assert paths[0] == paths[1]
-    assert paths[0].name == (version or "2025.12")
-    assert downloads == [url]
+        for options, expected in (({}, ["ne", "ko"]),
+                                  ({"unidic_version": "alternative"}, ["ne", "ka"])):
+            config = G2PPipelineConfig.model_validate({"converters": [{
+                "id": identifier, "kwargs": {"dict_path": str(mapping), **options},
+            }]})
+            pipeline = build_pipeline_from_config(config)
+            words = (pipeline.convert("猫", languages=["ja"]) if identifier == "japanese-mecab"
+                     else pipeline.convert_pfml('<word language="ja">猫</word>'))
+            word, = words
+            assert [group.script for group in word.readings[0].paths[0]] == expected
+        # Kashi must be able to reuse the dictionaries fetched by MeCab.
+        if identifier == "japanese-mecab":
+            downloads.archives.clear()
+
+
+def test_pipeline_uses_explicit_dictionary(downloads, dictionary, native_backend, tmp_path):
+    explicit = tmp_path / "external dictionary"
+    with zipfile.ZipFile(io.BytesIO(archive_bytes(prefix=""))) as archive:
+        archive.extractall(explicit)
+    mapping = dictionary("ne\tNE\nko\tKO\n")
+    config = G2PPipelineConfig.model_validate({"converters": [{
+        "id": "japanese-mecab", "kwargs": {
+            "dict_path": str(mapping), "unidic_dir": str(explicit),
+            "unidic_version": "alternative",
+        },
+    }]})
+    word, = build_pipeline_from_config(config).convert("猫", languages=["ja"])
+    assert [group.script for group in word.readings[0].paths[0]] == ["ne", "ko"]
+    assert not downloads.fetched

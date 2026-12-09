@@ -15,9 +15,7 @@ pip install "g2pflow[all]"  # Include optional runtime dependencies
 
 From a checkout, install with `pip install -e .` or `pip install -e ".[all,dev]"`.
 
-The official UniDic CWJ dictionary is loaded on first conversion and downloaded
-if missing. Both Japanese reading backends support selecting a dictionary
-version or using a local dictionary; see [Japanese MeCab and UniDic](docs/usage.md#japanese-mecab-and-unidic).
+The UniDic dictionary is loaded on first conversion and downloaded if missing.
 Neural models are loaded when inference is needed.
 
 ## Quick start

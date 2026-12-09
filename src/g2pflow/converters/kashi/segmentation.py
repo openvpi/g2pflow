@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._kana import KanaSegment
-from .._unidic import DEFAULT_UNIDIC_VERSION, create_tagger
+from .._unidic import create_tagger
 
 _COUNTER_HEADS = frozenset(
     "年月日時分秒人個本枚台番曲目匹通件点度階杯冊倍段歳才回歩")
@@ -54,7 +54,7 @@ class UnidicSegmenter:
     def __init__(
         self,
         unidic_dir: str | Path | None = None,
-        unidic_version: str = DEFAULT_UNIDIC_VERSION,
+        unidic_version: str | None = None,
     ):
         self.tagger = create_tagger(unidic_dir, unidic_version)
 

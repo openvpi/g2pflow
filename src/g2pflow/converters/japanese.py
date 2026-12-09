@@ -7,7 +7,8 @@ from pathlib import Path
 
 from ..registry import converter
 from ._kana import KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments
-from ._unidic import DEFAULT_UNIDIC_VERSION, create_tagger
+from ._resources import default_cache_dir
+from ._unidic import create_tagger
 from .base import (
     Converter, G2PConversionError, G2PGroup, G2PPath, G2PReading, G2PWord,
     compose_word,
@@ -240,8 +241,7 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
     MeCab supplies UniDic kana spellings and pronunciations. Source boundaries,
     romaji, dictionary alternatives and phoneme paths use the shared Japanese
     conversion flow.
-    The selected official UniDic CWJ dictionary is loaded on first conversion
-    and downloaded if it is not cached, unless a dictionary path is supplied.
+    UniDic is loaded on first conversion and downloaded if needed.
     """
 
     def __init__(
@@ -251,7 +251,7 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
         nbest: int = 32,
         double_written_sokuon: bool = False,
         unidic_dir: str | None = None,
-        unidic_version: str = DEFAULT_UNIDIC_VERSION,
+        unidic_version: str | None = None,
     ) -> None:
         if isinstance(nbest, bool) or not isinstance(nbest, int) or nbest < 1:
             raise ValueError("nbest must be a positive integer.")
@@ -325,11 +325,11 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         prefer_dml: bool = False,
         beam_size: int = 16,
         unidic_dir: str | None = None,
-        unidic_version: str = DEFAULT_UNIDIC_VERSION,
+        unidic_version: str | None = None,
     ) -> None:
         self._beam_size = max(1, int(beam_size))
         super().__init__(dict_path, max_readings=self._beam_size, include_surface=True)
-        cache = Path(cache_dir) if cache_dir else kashi_resources.default_cache_dir() / "kashi"
+        cache = Path(cache_dir) if cache_dir else default_cache_dir() / "kashi"
         cache = cache / kashi_resources.RELEASE_TAG
         self._model_is_managed = model_path is None
         self._lexicon_is_managed = lexicon_path is None

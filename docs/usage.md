@@ -135,26 +135,19 @@ raises `KeyError` instead of falling back to separate keys or guessed phonemes.
 
 `japanese-mecab` accepts
 `dict_path`, `nbest=32`, `double_written_sokuon=False`, `unidic_dir=None` and
-`unidic_version`.
+`unidic_version=None`.
 MeCab supplies word boundaries and UniDic readings; the shared Kana converter
 maps their pronunciations to dictionary paths. `nbest` controls how many UniDic
 analyses are considered for each word. Candidates must cover the whole word as
 one node. Empty, placeholder and duplicate readings are discarded.
 
-Both Japanese reading backends load UniDic on first conversion. By default they
-download the official [UniDic CWJ](https://clrd.ninjal.ac.jp/unidic/back_number.html)
-2025.12 analysis archive (664 MB), which contains the full vocabulary for
-modern written Japanese without the files needed for retraining.
-Set `unidic_version` to select a supported older release: `"2023.02"`,
-`"3.1.1"` or `"3.1.0"`. Dictionaries are cached separately by version in
-`~/.cache/g2pflow/unidic/<version>`, or under `$G2PFLOW_CACHE_DIR/unidic/<version>`
-when that environment variable is set. Automatic downloads require network
-access and a writable cache directory.
-
-To use a locally extracted dictionary (including one installed by
-`unidic-py`), set `unidic_dir` to the directory containing `sys.dic` and
-the other compiled dictionary files. This takes precedence over
-`unidic_version` and bypasses automatic downloads.
+UniDic is loaded on first conversion. Set `unidic_dir` to use a local full
+dictionary directory without downloading. Otherwise, set `unidic_version`
+to select a release or omit it to use the default. The full dictionary is
+downloaded if it is not cached. See the
+[version catalog](../src/g2pflow/converters/_unidic.py) for the default and
+available releases. Automatic downloads require network access and a writable
+cache directory; set `G2PFLOW_CACHE_DIR` to choose the cache root.
 
 Pure Kana without dictionary readings uses literal Kana conversion. Unreadable
 non-Kana words raise `G2PConversionError`.
@@ -163,9 +156,9 @@ non-Kana words raise `G2PConversionError`.
 
 Install `g2pflow[all]` for neural inference. `japanese-kashi` accepts `dict_path`, `model_path=None`,
 `lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`,
-`unidic_dir=None` and `unidic_version`. UniDic determines word boundaries; the model scores
-candidate readings within each word using sentence context. The shared Kana
-converter turns those readings into romaji keys and phoneme paths from
+`unidic_dir=None` and `unidic_version=None`. UniDic determines word boundaries;
+the model scores candidate readings within each word using sentence context.
+The shared Kana converter turns those readings into romaji keys and phoneme paths from
 `dict_path`. `beam_size` limits the final readings per word. Kana words prefer
 UniDic's contextual pronunciation and also retain their literal spelling;
 `beam_size=1` keeps the first supported reading.

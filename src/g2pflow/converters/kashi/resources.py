@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .._resources import default_cache_dir, _download
+from .._resources import _download
 
 RELEASE_TAG = "v1.1.0"
 _RELEASE_BASE = f"https://github.com/Xiantaidu/kashi-g2p/releases/download/{RELEASE_TAG}"
