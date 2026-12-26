@@ -6,7 +6,9 @@ from itertools import product
 from pathlib import Path
 
 from ..registry import converter
-from ._kana import KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments
+from ._kana import (
+    SILENT_KANA, KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments,
+)
 from ._resources import default_cache_dir
 from ._unidic import create_tagger
 from .base import (
@@ -20,6 +22,11 @@ from .text import find_run, is_kana
 
 def _kana_only(text: str) -> bool:
     return bool(text) and all(is_kana(char) for char in text)
+
+
+def _validate_nbest(nbest: int) -> None:
+    if isinstance(nbest, bool) or not isinstance(nbest, int) or nbest < 1:
+        raise ValueError("nbest must be a positive integer.")
 
 
 @converter(id="japanese-kana", language="ja,jpn")
@@ -84,11 +91,13 @@ class JapaneseKanaConverter(Converter):
         *,
         include_surface: bool = False,
         max_readings: int | None = None,
+        primary_sokuon: bool = False,
     ) -> list[G2PWord]:
         """Resolve backend spellings using matching pronunciations and source spans.
 
         include_surface keeps the contextual and literal readings of kana words.
-        Candidate order is preserved; unsupported candidates are discarded.
+        Candidate order is preserved and unsupported alternatives are discarded.
+        With primary_sokuon, only the first reading can join words by sokuon.
         """
         if len(segments) != len(candidates):
             raise ValueError("The backend must return candidates for every prepared segment.")
@@ -110,32 +119,50 @@ class JapaneseKanaConverter(Converter):
                 if _kana_only(spelling) and spelling not in spellings:
                     spellings.append(spelling)
             rows.append((segment, spellings))
-        return self._render_words(rows, max_readings=max_readings)
+        return self._render_words(
+            rows, max_readings=max_readings,
+            primary_sokuon=primary_sokuon and self._double_written_sokuon,
+        )
 
-    def _shares_unit(self, left: str, right: str) -> bool:
-        try:
-            units = parse_kana(left + right, double_written_sokuon=self._double_written_sokuon)
-        except KeyError:
-            return False
-        return any(unit.start < len(left) < unit.end for unit in units)
+    def _shares_unit(self, left: list[str], right: list[str], *, primary_sokuon: bool) -> bool:
+        for index, (a, b) in enumerate(product(left, right)):
+            # Secondary readings can still require a digraph or iteration mark.
+            combine = self._double_written_sokuon and (not primary_sokuon or index == 0)
+            try:
+                units = parse_kana(a + b, double_written_sokuon=combine)
+            except KeyError:
+                continue
+            if any(unit.start < len(a) < unit.end for unit in units):
+                return True
+        return False
 
     def _render_words(
         self, rows: list[tuple[KanaSegment, list[str]]], *, max_readings: int | None,
+        primary_sokuon: bool,
     ) -> list[G2PWord]:
         joined: list[tuple[KanaSegment, list[str]]] = []
+        silent = ""
         for segment, readings in rows:
             if not readings and not _kana_only(segment.surface):
                 raise G2PConversionError([segment.surface])
-            if joined and joined[-1][0].end == segment.start:
+            if joined and joined[-1][0].end + len(silent) == segment.start:
                 previous, previous_readings = joined[-1]
                 left = previous_readings or [previous.surface]
                 right = readings or [segment.surface]
-                if any(self._shares_unit(a, b) for a, b in product(left, right)):
-                    joined[-1] = (
-                        KanaSegment(previous.start, segment.end, previous.surface + segment.surface),
-                        list(dict.fromkeys(a + b for a, b in product(left, right))),
-                    )
+                # Keep intervening silent marks only if a unit spans them.
+                if (primary_sokuon and right == [segment.surface]
+                        and all(c in SILENT_KANA for c in segment.surface)):
+                    silent += segment.surface
                     continue
+                if silent:
+                    left = [a + silent for a in left]
+                if self._shares_unit(left, right, primary_sokuon=primary_sokuon):
+                    joined.pop()
+                    segment = KanaSegment(
+                        previous.start, segment.end, previous.surface + silent + segment.surface,
+                    )
+                    readings = list(dict.fromkeys(a + b for a, b in product(left, right)))
+            silent = ""
             joined.append((segment, readings))
         result: list[G2PWord] = []
         for segment, spellings in joined:
@@ -179,6 +206,8 @@ def _is_japanese_char(char: str) -> bool:
 class JapaneseReadingConverter(Converter):
     """Shared conversion flow for backends that produce Japanese kana readings."""
 
+    _primary_sokuon = False
+
     def __init__(
         self, dict_path: str, *, double_written_sokuon: bool = False,
         max_readings: int | None = None, include_surface: bool = False,
@@ -215,11 +244,13 @@ class JapaneseReadingConverter(Converter):
             return []
         segments = prepare_kana_segments(
             [segment for segment in self._segments(text) if segment.surface.strip()],
-            double_written_sokuon=self._double_written_sokuon,
+            # A reading-based join needs both words' contextual pronunciations.
+            double_written_sokuon=self._double_written_sokuon and not self._primary_sokuon,
         )
         return self._kana.convert_readings(
             segments, self._readings(text, segments),
             include_surface=self._include_surface, max_readings=self._max_readings,
+            primary_sokuon=self._primary_sokuon,
         )
 
     def _convert_word(self, text: str) -> G2PWord | None:
@@ -253,8 +284,7 @@ class JapaneseMecabConverter(JapaneseReadingConverter):
         unidic_dir: str | None = None,
         unidic_version: str | None = None,
     ) -> None:
-        if isinstance(nbest, bool) or not isinstance(nbest, int) or nbest < 1:
-            raise ValueError("nbest must be a positive integer.")
+        _validate_nbest(nbest)
         super().__init__(dict_path, double_written_sokuon=double_written_sokuon)
         self._nbest = nbest
         self._unidic_dir = unidic_dir
@@ -312,23 +342,33 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
     """Score kana readings within UniDic word boundaries using kashi-g2p.
 
     Model and lexicon files are downloaded to a versioned cache on first use
-    unless their paths are supplied. beam_size caps the readings per word.
+    unless their paths are supplied. nbest limits UniDic analyses for fixed
+    words. beam_size controls the model search and caps readings per word.
     """
+
+    _primary_sokuon = True
 
     def __init__(
         self,
         dict_path: str,
         *,
+        nbest: int = 32,
+        double_written_sokuon: bool = False,
+        unidic_dir: str | None = None,
+        unidic_version: str | None = None,
         model_path: str | None = None,
         lexicon_path: str | None = None,
         cache_dir: str | None = None,
         prefer_dml: bool = False,
         beam_size: int = 16,
-        unidic_dir: str | None = None,
-        unidic_version: str | None = None,
     ) -> None:
+        _validate_nbest(nbest)
+        self._nbest = nbest
         self._beam_size = max(1, int(beam_size))
-        super().__init__(dict_path, max_readings=self._beam_size, include_surface=True)
+        super().__init__(
+            dict_path, double_written_sokuon=double_written_sokuon,
+            max_readings=self._beam_size, include_surface=True,
+        )
         cache = Path(cache_dir) if cache_dir else default_cache_dir() / "kashi"
         cache = cache / kashi_resources.RELEASE_TAG
         self._model_is_managed = model_path is None
@@ -399,7 +439,8 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         ]
 
     def _word_readings(self, text: str) -> list[KanaReading]:
-        return [KanaReading(pron) for pron in self._get_segmenter().whole_word_readings(text)]
+        readings = self._get_segmenter().whole_word_readings(text, nbest=self._nbest)
+        return [KanaReading(pron) for pron in readings]
 
     def __getstate__(self) -> dict:
         # Native handles are recreated in the receiving process.

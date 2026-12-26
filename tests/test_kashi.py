@@ -27,7 +27,7 @@ class ModelDouble:
 def attach_backend(instance, segments, candidates, *, fixed=()):
     instance._segmenter = SimpleNamespace(
         segment=lambda text: segments,
-        whole_word_readings=lambda text: list(fixed),
+        whole_word_readings=lambda text, nbest: list(fixed[:nbest]),
     )
     instance._runtime = ModelDouble(candidates)
     return instance._runtime
@@ -78,6 +78,101 @@ def test_source_units_reach_the_model_with_complete_boundaries(kashi, dictionary
     assert word.text == "はゝ"
     assert scripts(word) == [["ha", "ha"]]
     assert model.calls == [("はゝ", [KanaSegment(0, 2, "はゝ")], 1)]
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({}, [("行っ", ["i", "cl"]), ("た", ["ta"])]),
+    ({"double_written_sokuon": True}, [("行った", ["i", "tta"])]),
+])
+def test_sokuon_across_model_segments(kashi, dictionary, options, expected):
+    instance = kashi(dictionary("i\ti\ncl\tcl\nta\tt a\ntta\tcl t a\n"), **options)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "行っ"), KanaSegment(2, 3, "た"),
+    ], {"行っ": ["いっ"]})
+    words = instance.convert("行った")
+    assert [(word.text, scripts(word)[0]) for word in words] == expected
+
+
+def test_sokuon_keeps_contextual_and_literal_kana_readings(kashi, dictionary):
+    instance = kashi(dictionary("a\ta\nsso\tcl s o\nu\tu\n"), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "あっ", "アッ", "アッ"), KanaSegment(2, 4, "そう", "ソー", "ソウ"),
+    ], {})
+    word, = instance.convert("あっそう")
+    assert word.text == "あっそう"
+    assert scripts(word) == [["a", "sso"], ["a", "sso", "u"]]
+
+
+def test_sokuon_before_contextual_vowel_keeps_words_separate(kashi, dictionary):
+    instance = kashi(dictionary("a\ta\ncl\tcl\ne\te\nhe\th e\n"), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "あっ"), KanaSegment(2, 3, "へ", "エ", "ヘ"),
+    ], {})
+    words = instance.convert("あっへ")
+    assert [(word.text, scripts(word)) for word in words] == [
+        ("あっ", [["a", "cl"]]), ("へ", [["e"], ["he"]]),
+    ]
+
+
+def test_sokuon_spans_silent_segments_after_kanji(kashi, dictionary):
+    instance = kashi(dictionary("i\ti\ntta\tcl t a\n"), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "行っ"), KanaSegment(2, 3, "ー"), KanaSegment(3, 4, "た"),
+    ], {"行っ": ["いっ"]})
+    word, = instance.convert("行っーた")
+    assert word.text == "行っーた"
+    assert scripts(word) == [["i", "tta"]]
+
+
+def test_secondary_sokuon_does_not_join_independent_words(kashi, dictionary):
+    instance = kashi(dictionary(
+        "kyo\tKYO\ni\tI\nma\tMA\nni\tNI\ncl\tCL\nmo\tMO\nmmo\tMMO\n",
+    ), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "今日", "キョー", "キョウ"), KanaSegment(2, 3, "も"),
+    ], {"今日": ["きょう", "いまにっ"]})
+    words = instance.convert("今日も")
+    assert [(word.text, scripts(word)[0]) for word in words] == [
+        ("今日", ["kyo"]), ("も", ["mo"]),
+    ]
+
+
+def test_missing_sokuon_key_skips_the_first_model_reading(kashi, dictionary):
+    instance = kashi(dictionary(
+        "ni\tNI\ncl\tCL\npo\tPO\nho\tHO\nn\tN\n",
+    ), double_written_sokuon=True)
+    attach_backend(instance, [KanaSegment(0, 2, "日本")],
+                   {"日本": ["にっぽん", "にほん", "にぽん"]})
+    word, = instance.convert("日本")
+    assert scripts(word) == [["ni", "ho", "n"], ["ni", "po", "n"]]
+
+
+def test_missing_secondary_sokuon_key_keeps_primary_reading(kashi, dictionary):
+    instance = kashi(dictionary("ga\tGA\nkko\tKKO\nu\tU\n"), double_written_sokuon=True)
+    attach_backend(instance, [KanaSegment(0, 2, "学校", "ガッコー", "ガッコウ")],
+                   {"学校": ["がっこう", "がっきょう"]})
+    word, = instance.convert("学校")
+    assert scripts(word) == [["ga", "kko"]]
+
+
+def test_missing_sokuon_key_across_segments_tries_other_readings(kashi, dictionary):
+    instance = kashi(dictionary("i\tI\ncl\tCL\nta\tTA\n"), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "行っ"), KanaSegment(2, 3, "た"),
+    ], {"行っ": ["いっ", "い"]})
+    word, = instance.convert("行った")
+    assert word.text == "行った"
+    assert scripts(word) == [["i", "ta"]]
+
+
+def test_no_supported_reading_reports_joined_word(kashi, dictionary):
+    instance = kashi(dictionary("i\tI\ncl\tCL\nta\tTA\n"), double_written_sokuon=True)
+    attach_backend(instance, [
+        KanaSegment(0, 2, "行っ"), KanaSegment(2, 3, "た"),
+    ], {"行っ": ["いっ"]})
+    with pytest.raises(G2PConversionError) as error:
+        instance.convert("行った")
+    assert error.value.unconverted_tokens == ["行った"]
 
 
 @pytest.mark.parametrize("beam_size", [1, 2])

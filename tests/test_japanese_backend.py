@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from g2pflow import G2PConversionError, G2PGroup, G2PPipeline
-from g2pflow.converters.japanese import JapaneseMecabConverter
+from g2pflow.converters.japanese import JapaneseKashiConverter, JapaneseMecabConverter
 from g2pflow.preprocessors.simple import NormalizeUnicodePreprocessor
 
 
@@ -143,25 +143,41 @@ def test_pickled_mecab_reinitializes_the_tagger(dictionary, backend):
     assert len(backend.events) == 2
 
 
-def test_mecab_sokuon_uses_dictionary_candidates_in_each_whole_word_reading(dictionary):
+@pytest.mark.parametrize("converter", [JapaneseMecabConverter, JapaneseKashiConverter])
+@pytest.mark.parametrize("nbest", [1, 2])
+def test_whole_word_sokuon_preserves_dictionary_paths_per_reading(
+    dictionary, backend, converter, nbest,
+):
     path = dictionary("ta\tT A\ntta\tCLOSURE T A\ntta\tGEM_T A\nkka\tGEM_K A\n")
-    instance = JapaneseMecabConverter(str(path), double_written_sokuon=True)
-    instance._tagger = TaggerDouble(["word"], {"word": [
+    instance = converter(
+        str(path), unidic_dir=str(backend.dicdir), nbest=nbest, double_written_sokuon=True,
+    )
+    backend.native.analyses["word"] = [
         [node("word", "タッタ")], [node("word", "タッカ")],
-    ]})
+    ]
     word = instance.convert_word("word")
     assert [[[(group.script, group.phonemes) for group in path] for path in reading.paths]
             for reading in word.readings] == [
         [[("ta", ["T", "A"]), ("tta", ["CLOSURE", "T", "A"])],
          [("ta", ["T", "A"]), ("tta", ["GEM_T", "A"])]],
         [[("ta", ["T", "A"]), ("kka", ["GEM_K", "A"])]],
-    ]
+    ][:nbest]
 
 
+@pytest.mark.parametrize("converter", [JapaneseMecabConverter, JapaneseKashiConverter])
+def test_whole_word_skips_unsupported_sokuon_readings(dictionary, backend, converter):
+    path = dictionary("ni\tNI\ncl\tCL\npo\tPO\nho\tHO\nn\tN\n")
+    instance = converter(str(path), unidic_dir=str(backend.dicdir), double_written_sokuon=True)
+    backend.native.analyses["日本"] = [[node("日本", "ニッポン")], [node("日本", "ニホン")]]
+    word = instance.convert_word("日本")
+    assert [[group.script for group in r.paths[0]] for r in word.readings] == [["ni", "ho", "n"]]
+
+
+@pytest.mark.parametrize("converter", [JapaneseMecabConverter, JapaneseKashiConverter])
 @pytest.mark.parametrize("nbest", [True, False, 0, -1, 1.5])
-def test_invalid_nbest(kana_dict, nbest):
+def test_invalid_nbest(kana_dict, converter, nbest):
     with pytest.raises(ValueError, match="positive integer"):
-        JapaneseMecabConverter(str(kana_dict), nbest=nbest)
+        converter(str(kana_dict), nbest=nbest)
 
 
 def test_pfml_fixed_word_prefers_whole_word_candidates(kana_dict):

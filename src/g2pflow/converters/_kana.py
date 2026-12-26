@@ -60,6 +60,7 @@ _KANA_TO_ROMAJI = {
     "ー": "", "゜": "",
 }
 _SCRIPTS = {kana: tuple(romaji.split()) for kana, romaji in _KANA_TO_ROMAJI.items()}
+SILENT_KANA = frozenset(kana for kana, scripts in _SCRIPTS.items() if not scripts)
 _MAX_KANA_LENGTH = max(map(len, _SCRIPTS))
 _VOICED = dict(zip("かきくけこさしすせそたちつてとはひふへほうわゐゑを",
                    "がぎぐげござじずぜぞだぢづでどばびぶべぼゔヷヸヹヺ"))
