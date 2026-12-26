@@ -128,13 +128,8 @@ continues to use `cl`.
 The option changes only pronunciation-script spelling and grouping. Every
 phoneme sequence, including all alternatives, comes unchanged from the dictionary
 entry; no consonant phoneme is inserted or doubled. For example, `tta\tcl t a`
-produces `script="tta"` and `phonemes=["cl", "t", "a"]`. For `japanese-kana`,
-a missing combined key raises `KeyError`. Both `japanese-mecab` and
-`japanese-kashi` skip candidates with missing keys and preserve the order of
-the remaining readings. If no candidate can be converted, they raise
-`G2PConversionError`. A missing combined key never triggers a retry with
-separate keys. Leave `double_written_sokuon=False` for dictionaries that use
-`cl` as a separate phoneme group.
+produces `script="tta"` and `phonemes=["cl", "t", "a"]`. A missing combined key
+raises `KeyError` instead of falling back to separate keys or guessed phonemes.
 
 ## Japanese MeCab and UniDic
 
@@ -159,29 +154,14 @@ non-Kana words raise `G2PConversionError`.
 
 ## kashi-g2p (Japanese)
 
-Install `g2pflow[all]` for neural inference. `japanese-kashi` accepts the same
-options as [`japanese-mecab`](#japanese-mecab-and-unidic), plus `model_path=None`,
-`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False` and `beam_size=16`.
-UniDic determines word boundaries. The model scores candidate readings within
-each word using sentence context. `beam_size` controls the model search and
-limits the final readings per word. Kana words prefer UniDic's contextual
-pronunciation and also retain their literal spelling. `beam_size=1` keeps the
-first supported reading.
-
-For `convert_word()` and PFML `<word>`, `nbest=32` limits the UniDic analyses
-checked for a whole-word reading. If none covers the entire word, Kashi
-combines readings from the model's internal segments. Ordinary sentence
-conversion uses the model directly.
-
-The shared Kana converter turns readings into romaji keys and phoneme paths
-from `dict_path`. Set `double_written_sokuon=True` if your dictionary uses
-combined keys such as `tta`. Kashi uses the first reading of each adjacent
-word to decide whether a sokuon joins them. For example, `行っ` and `た` with
-the reading `いった` form one word with keys `i` and `tta`. Kana words keep
-their contextual pronunciation through a join. If UniDic reads `そう` as
-`ソー` in `あっそう`, the first path uses `a sso`, with `a sso u` available
-as a literal alternative when the dictionary and beam size allow it.
-Explicit PFML `<word>` boundaries stay separate.
+Install `g2pflow[all]` for neural inference. `japanese-kashi` accepts `dict_path`, `model_path=None`,
+`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`, `double_written_sokuon=False`,
+`unidic_dir=None` and `unidic_version=None`. UniDic determines word boundaries;
+the model scores candidate readings within each word using sentence context.
+The shared Kana converter turns those readings into romaji keys and phoneme paths from
+`dict_path`. `beam_size` limits the final readings per word. Kana words prefer
+UniDic's contextual pronunciation and also retain their literal spelling;
+`beam_size=1` keeps the first supported reading.
 
 The model and lexicon are loaded when inference is needed. Omitted paths use files
 downloaded from the kashi-g2p release into a versioned directory under

@@ -27,7 +27,7 @@ class ModelDouble:
 def attach_backend(instance, segments, candidates, *, fixed=()):
     instance._segmenter = SimpleNamespace(
         segment=lambda text: segments,
-        whole_word_readings=lambda text, nbest: list(fixed[:nbest]),
+        whole_word_readings=lambda text: list(fixed),
     )
     instance._runtime = ModelDouble(candidates)
     return instance._runtime
@@ -137,13 +137,14 @@ def test_secondary_sokuon_does_not_join_independent_words(kashi, dictionary):
     ]
 
 
-def test_missing_sokuon_key_skips_the_first_model_reading(kashi, dictionary):
+@pytest.mark.parametrize("fixed_word", [False, True])
+def test_missing_sokuon_key_skips_unsupported_readings(kashi, dictionary, fixed_word):
     instance = kashi(dictionary(
         "ni\tNI\ncl\tCL\npo\tPO\nho\tHO\nn\tN\n",
     ), double_written_sokuon=True)
-    attach_backend(instance, [KanaSegment(0, 2, "日本")],
-                   {"日本": ["にっぽん", "にほん", "にぽん"]})
-    word, = instance.convert("日本")
+    candidates = ["にっぽん", "にほん", "にぽん"]
+    attach_backend(instance, [KanaSegment(0, 2, "日本")], {"日本": candidates}, fixed=candidates)
+    word = instance.convert_word("日本") if fixed_word else instance.convert("日本")[0]
     assert scripts(word) == [["ni", "ho", "n"], ["ni", "po", "n"]]
 
 
