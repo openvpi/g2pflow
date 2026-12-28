@@ -6,7 +6,9 @@ from itertools import product
 from pathlib import Path
 
 from ..registry import converter
-from ._kana import KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments
+from ._kana import (
+    SILENT_KANA, KanaReading, KanaSegment, _hiragana, parse_kana, prepare_kana_segments,
+)
 from ._resources import default_cache_dir
 from ._unidic import create_tagger
 from .base import (
@@ -29,6 +31,8 @@ class JapaneseKanaConverter(Converter):
     With double_written_sokuon, a closure and following syllable use one key
     such as "tta". Phonemes always come from the supplied dictionary.
     """
+
+    _join_sokuon_by_first_reading = False
 
     def __init__(
         self,
@@ -112,30 +116,46 @@ class JapaneseKanaConverter(Converter):
             rows.append((segment, spellings))
         return self._render_words(rows, max_readings=max_readings)
 
-    def _shares_unit(self, left: str, right: str) -> bool:
-        try:
-            units = parse_kana(left + right, double_written_sokuon=self._double_written_sokuon)
-        except KeyError:
-            return False
-        return any(unit.start < len(left) < unit.end for unit in units)
+    def _shares_unit(self, left: list[str], right: list[str]) -> bool:
+        for index, (a, b) in enumerate(product(left, right)):
+            # Secondary readings can still require a digraph or iteration mark.
+            combine = self._double_written_sokuon and (
+                index == 0 or not self._join_sokuon_by_first_reading
+            )
+            try:
+                units = parse_kana(a + b, double_written_sokuon=combine)
+            except KeyError:
+                continue
+            if any(unit.start < len(a) < unit.end for unit in units):
+                return True
+        return False
 
     def _render_words(
         self, rows: list[tuple[KanaSegment, list[str]]], *, max_readings: int | None,
     ) -> list[G2PWord]:
         joined: list[tuple[KanaSegment, list[str]]] = []
+        silent = ""
         for segment, readings in rows:
             if not readings and not _kana_only(segment.surface):
                 raise G2PConversionError([segment.surface])
-            if joined and joined[-1][0].end == segment.start:
+            if joined and joined[-1][0].end + len(silent) == segment.start:
                 previous, previous_readings = joined[-1]
                 left = previous_readings or [previous.surface]
                 right = readings or [segment.surface]
-                if any(self._shares_unit(a, b) for a, b in product(left, right)):
-                    joined[-1] = (
-                        KanaSegment(previous.start, segment.end, previous.surface + segment.surface),
-                        list(dict.fromkeys(a + b for a, b in product(left, right))),
-                    )
+                # Keep intervening silent marks only if a unit spans them.
+                if (self._join_sokuon_by_first_reading and right == [segment.surface]
+                        and all(c in SILENT_KANA for c in segment.surface)):
+                    silent += segment.surface
                     continue
+                if silent:
+                    left = [a + silent for a in left]
+                if self._shares_unit(left, right):
+                    joined.pop()
+                    segment = KanaSegment(
+                        previous.start, segment.end, previous.surface + silent + segment.surface,
+                    )
+                    readings = list(dict.fromkeys(a + b for a, b in product(left, right)))
+            silent = ""
             joined.append((segment, readings))
         result: list[G2PWord] = []
         for segment, spellings in joined:
@@ -215,7 +235,10 @@ class JapaneseReadingConverter(Converter):
             return []
         segments = prepare_kana_segments(
             [segment for segment in self._segments(text) if segment.surface.strip()],
-            double_written_sokuon=self._double_written_sokuon,
+            # A reading-based join needs both words' contextual pronunciations.
+            double_written_sokuon=(
+                self._double_written_sokuon and not self._kana._join_sokuon_by_first_reading
+            ),
         )
         return self._kana.convert_readings(
             segments, self._readings(text, segments),
@@ -326,9 +349,15 @@ class JapaneseKashiConverter(JapaneseReadingConverter):
         beam_size: int = 16,
         unidic_dir: str | None = None,
         unidic_version: str | None = None,
+        double_written_sokuon: bool = False,
     ) -> None:
         self._beam_size = max(1, int(beam_size))
-        super().__init__(dict_path, max_readings=self._beam_size, include_surface=True)
+        super().__init__(
+            dict_path, double_written_sokuon=double_written_sokuon,
+            max_readings=self._beam_size, include_surface=True,
+        )
+        # Low-ranked model candidates must not merge otherwise independent words.
+        self._kana._join_sokuon_by_first_reading = double_written_sokuon
         cache = Path(cache_dir) if cache_dir else default_cache_dir() / "kashi"
         cache = cache / kashi_resources.RELEASE_TAG
         self._model_is_managed = model_path is None

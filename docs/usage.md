@@ -155,7 +155,7 @@ non-Kana words raise `G2PConversionError`.
 ## kashi-g2p (Japanese)
 
 Install `g2pflow[all]` for neural inference. `japanese-kashi` accepts `dict_path`, `model_path=None`,
-`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`,
+`lexicon_path=None`, `cache_dir=None`, `prefer_dml=False`, `beam_size=16`, `double_written_sokuon=False`,
 `unidic_dir=None` and `unidic_version=None`. UniDic determines word boundaries;
 the model scores candidate readings within each word using sentence context.
 The shared Kana converter turns those readings into romaji keys and phoneme paths from
